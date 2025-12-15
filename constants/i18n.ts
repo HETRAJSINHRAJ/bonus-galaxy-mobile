@@ -203,7 +203,6 @@ export const translations = {
     qrUnreadableError: 'QR-Code ist unlesbar. Bitte versuchen Sie bessere Beleuchtung oder glätten Sie den Beleg.',
     receiptAlreadyScanned: 'Dieser Beleg wurde bereits erfasst. Jeder Beleg kann nur einmal eingescannt werden.',
 
-    receiptMinimumAmount: 'Der Betrag ist zu niedrig. Mindestbetrag: €5.00',
     scanningError: 'Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.',
     qrCodeDetected: 'QR-Code erkannt!',
     processingReceipt: 'Verarbeite Beleg...',
@@ -507,7 +506,6 @@ export const translations = {
     qrUnreadableError: 'QR code is unreadable. Try better lighting or flatten the receipt.',
     receiptAlreadyScanned: 'This receipt has already been scanned. Each receipt can only be scanned once.',
 
-    receiptMinimumAmount: 'The amount is too low. Minimum amount: €5.00',
     scanningError: 'Something went wrong. Please try again.',
     qrCodeDetected: 'QR code detected!',
     processingReceipt: 'Processing receipt...',

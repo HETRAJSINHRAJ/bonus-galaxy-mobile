@@ -233,8 +233,6 @@ export default function ScanScreen() {
         // Map common API errors
         if (errorMessage.includes('bereits erfasst') || errorMessage.includes('already scanned')) {
           errorMessage = t.receiptAlreadyScanned;
-        } else if (errorMessage.includes('Mindestbetrag') || errorMessage.includes('minimum')) {
-          errorMessage = t.receiptMinimumAmount;
         } else if (errorMessage.includes('Format') || errorMessage.includes('format')) {
           errorMessage = t.qrFormatError;
         } else if (errorMessage.includes('Datum') || errorMessage.includes('date')) {
