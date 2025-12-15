@@ -164,7 +164,7 @@ export default function MissionsNativeScreen() {
   const getCategoryIcon = (category: Mission['category']) => {
     switch (category) {
       case 'daily': return 'time-outline';
-      case 'weekly': return 'target-outline';
+      case 'weekly': return 'calendar-outline';
       case 'special': return 'star-outline';
       case 'story': return 'rocket-outline';
     }
@@ -241,7 +241,7 @@ export default function MissionsNativeScreen() {
         {[
           { key: 'all', label: 'Alle', icon: 'star-outline' },
           { key: 'daily', label: 'Täglich', icon: 'time-outline' },
-          { key: 'weekly', label: 'Wöchentlich', icon: 'target-outline' },
+          { key: 'weekly', label: 'Wöchentlich', icon: 'calendar-outline' },
           { key: 'story', label: 'Story', icon: 'rocket-outline' },
           { key: 'special', label: 'Spezial', icon: 'gift-outline' }
         ].map((category) => (
