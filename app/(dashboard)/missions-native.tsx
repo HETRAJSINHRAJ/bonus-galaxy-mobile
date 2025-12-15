@@ -68,72 +68,7 @@ export default function MissionsNativeScreen() {
       }
     } catch (err) {
       console.error('Failed to fetch missions:', err);
-      
-      // Use fallback mock data for development
-      console.log('Using fallback mock data...');
-      const mockMissions: Mission[] = [
-        {
-          id: '1',
-          title: 'Erste Rechnung scannen',
-          description: 'Scanne deine erste Rechnung und sammle Nequada für die Crew',
-          reward: 500,
-          difficulty: 'easy',
-          completed: false,
-          locked: false,
-          category: 'story'
-        },
-        {
-          id: '2',
-          title: 'Täglicher Scanner',
-          description: 'Scanne heute 3 Rechnungen',
-          reward: 300,
-          difficulty: 'medium',
-          timeLimit: '23:59',
-          completed: false,
-          locked: false,
-          category: 'daily'
-        },
-        {
-          id: '3',
-          title: 'Nequada Sammler',
-          description: 'Sammle insgesamt 1000 Nequada Punkte',
-          reward: 1000,
-          difficulty: 'hard',
-          completed: true,
-          locked: false,
-          category: 'weekly'
-        },
-        {
-          id: '4',
-          title: 'Crew Unterstützer',
-          description: 'Kaufe deinen ersten Gutschein im Shop',
-          reward: 750,
-          difficulty: 'medium',
-          completed: false,
-          locked: true,
-          category: 'story'
-        },
-        {
-          id: '5',
-          title: 'Galaktischer Explorer',
-          description: 'Besuche alle Bereiche der App mindestens einmal',
-          reward: 2000,
-          difficulty: 'hard',
-          completed: false,
-          locked: false,
-          category: 'special'
-        }
-      ];
-      
-      const mockStats = {
-        totalNequada: mockMissions.filter(m => m.completed).reduce((sum, m) => sum + m.reward, 0),
-        completedCount: mockMissions.filter(m => m.completed).length,
-        totalCount: mockMissions.length
-      };
-      
-      setMissions(mockMissions);
-      setStats(mockStats);
-      setError(false); // Don't show error when using fallback data
+      setError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
