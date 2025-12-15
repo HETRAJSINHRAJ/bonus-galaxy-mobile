@@ -1,7 +1,7 @@
-import { useState, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { useState, useRef, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, ScrollView } from 'react-native';
 import { useAuth } from '@clerk/clerk-expo';
-import { useRouter, Redirect } from 'expo-router';
+import { useRouter, Redirect, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -9,6 +9,8 @@ import { Colors } from '@/constants/Colors';
 import { StarField } from '@/components/StarField';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useReceipts } from '@/hooks/useData';
+import { parseReceiptQRCode } from '@/lib/receipt-utils';
+import { useCallback } from 'react';
 
 type ScanResult = {
   success: boolean;
@@ -28,7 +30,30 @@ export default function ScanScreen() {
   const [loading, setLoading] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<'idle' | 'detecting' | 'processing' | 'error'>('idle');
   const [scanAttempts, setScanAttempts] = useState(0);
+  const [lastScanData, setLastScanData] = useState<string>('');
+  const [consecutiveFailures, setConsecutiveFailures] = useState(0);
   const processingRef = useRef(false);
+  const scanTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastScanTimeRef = useRef<number>(0);
+
+  // Reset scan state when screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      // Reset all scan states when returning to this screen
+      setScanning(false);
+      setResult(null);
+      setLoading(false);
+      setScanFeedback('idle');
+      setScanAttempts(0);
+      setLastScanData('');
+      setConsecutiveFailures(0);
+      processingRef.current = false;
+      if (scanTimeoutRef.current) {
+        clearTimeout(scanTimeoutRef.current);
+        scanTimeoutRef.current = null;
+      }
+    }, [])
+  );
 
   const steps = [
     { icon: 'camera', title: t.activateCamera, description: t.activateCameraDesc },
@@ -41,17 +66,156 @@ export default function ScanScreen() {
     return <Redirect href="/(auth)/sign-in" />;
   }
 
+  const isQRDataCorrupted = (data: string): boolean => {
+    // Check for obvious corruption indicators
+    const corruptionIndicators = ['�', '???', '\ufffd', 'null', 'undefined', '\\x', '\0'];
+    if (corruptionIndicators.some(indicator => data.includes(indicator))) {
+      return true;
+    }
+
+    // Check for too short data
+    if (data.length < 20) {
+      return true;
+    }
+
+    // Check for data that's mostly non-printable characters
+    const printableChars = data.replace(/[^\x20-\x7E]/g, '').length;
+    if (printableChars / data.length < 0.7) {
+      return true;
+    }
+
+    // Check for data that looks like random noise (too many special characters)
+    const specialChars = data.replace(/[a-zA-Z0-9\s]/g, '').length;
+    if (specialChars / data.length > 0.6) {
+      return true;
+    }
+
+    // Check for repeated patterns that suggest scanning errors
+    const repeatedPattern = /(.{1,3})\1{5,}/.test(data);
+    if (repeatedPattern) {
+      return true;
+    }
+
+    return false;
+  };
+
   const handleBarCodeScanned = async ({ data }: { data: string }) => {
+    const currentTime = Date.now();
+    
+    // Prevent rapid-fire scanning (debounce)
+    if (currentTime - lastScanTimeRef.current < 1000) {
+      return;
+    }
+    lastScanTimeRef.current = currentTime;
+
+    // Prevent processing if already processing
     if (processingRef.current) return;
+    
+    // Increment scan attempts
+    const newAttempts = scanAttempts + 1;
+    setScanAttempts(newAttempts);
+    
+
+    
+    // Check for duplicate scans (same data scanned multiple times quickly)
+    if (data === lastScanData) {
+      setConsecutiveFailures(prev => prev + 1);
+      
+      // If we've seen the same corrupted data multiple times, it's likely unreadable
+      if (consecutiveFailures >= 2) {
+        console.log('Consecutive failures detected, triggering unreadable error');
+        setResult({
+          success: false,
+          message: t.qrUnreadableError,
+        });
+        setScanFeedback('error');
+        setScanning(false);
+        return;
+      }
+    } else {
+      setConsecutiveFailures(0);
+      setLastScanData(data);
+    }
+
     processingRef.current = true;
     setLoading(true);
     setScanFeedback('detecting');
 
+    // Debug log
+    console.log('QR Scan Attempt:', scanAttempts + 1, 'Data:', data?.substring(0, 50) + '...', 'Length:', data?.length);
+
+    // Set a timeout for unresponsive scans
+    scanTimeoutRef.current = setTimeout(() => {
+      if (processingRef.current) {
+        console.log('Scan timeout - likely unreadable QR code');
+        setResult({
+          success: false,
+          message: t.qrUnreadableError,
+        });
+        setScanFeedback('error');
+        setLoading(false);
+        setScanning(false);
+        processingRef.current = false;
+      }
+    }, 8000); // 8 second timeout
+
     try {
-      // Use the scanReceipt hook to scan receipt
+      // Basic validation
+      if (!data || typeof data !== 'string') {
+        throw new Error('No QR data received');
+      }
+
+      // Check for corrupted data patterns
+      if (isQRDataCorrupted(data)) {
+        console.log('QR data appears corrupted:', data.substring(0, 100));
+        setResult({
+          success: false,
+          message: t.qrUnreadableError,
+        });
+        setScanFeedback('error');
+        return;
+      }
+
+      // Try to parse the QR code locally first
+      let parsedData;
+      try {
+        parsedData = parseReceiptQRCode(data);
+        console.log('QR parsed successfully:', parsedData);
+        
+        // Additional validation to ensure complete parsing
+        if (!parsedData.receiptDate || isNaN(parsedData.amount) || parsedData.amount < 0) {
+          throw new Error('Incomplete parsing - missing or invalid data');
+        }
+        
+        // Check if essential data is present
+        if (!parsedData.qrCodeData || parsedData.qrCodeData.length < 20) {
+          throw new Error('Incomplete parsing - insufficient data');
+        }
+        
+      } catch (parseError) {
+        console.log('QR parse error - showing unreadable error:', parseError);
+        
+        // If parseReceiptQRCode fails or parsing is incomplete, show unreadable error
+        setResult({
+          success: false,
+          message: t.qrUnreadableError,
+        });
+        setScanFeedback('error');
+        return;
+      }
+
+      setScanFeedback('processing');
+      
+      // Try to scan with the API
       const scanResult = await scanReceipt(data);
       
       if (scanResult?.success) {
+        // Clear timeout on success
+        if (scanTimeoutRef.current) {
+          clearTimeout(scanTimeoutRef.current);
+          scanTimeoutRef.current = null;
+        }
+        
         setResult({
           success: true,
           message: t.successMessage,
@@ -60,25 +224,66 @@ export default function ScanScreen() {
         });
         
         setTimeout(() => {
-          router.replace('/(dashboard)');
-        }, 3000);
+          router.replace('/(dashboard)?scanSuccess=true');
+        }, 1000);
       } else {
+        // Handle API errors
+        let errorMessage = scanResult?.error || t.errorMessage;
+        
+        // Map common API errors
+        if (errorMessage.includes('bereits erfasst') || errorMessage.includes('already scanned')) {
+          errorMessage = t.receiptAlreadyScanned;
+        } else if (errorMessage.includes('Mindestbetrag') || errorMessage.includes('minimum')) {
+          errorMessage = t.receiptMinimumAmount;
+        } else if (errorMessage.includes('Format') || errorMessage.includes('format')) {
+          errorMessage = t.qrFormatError;
+        } else if (errorMessage.includes('Datum') || errorMessage.includes('date')) {
+          errorMessage = t.qrDateError;
+        } else if (errorMessage.includes('Betrag') || errorMessage.includes('amount')) {
+          errorMessage = t.qrAmountError;
+        } else if (errorMessage.includes('unlesbar') || errorMessage.includes('unreadable') || 
+                   errorMessage.includes('beschädigt') || errorMessage.includes('damaged') ||
+                   errorMessage.includes('corrupt') || errorMessage.includes('illegible')) {
+          errorMessage = t.qrUnreadableError;
+        } else if (errorMessage.includes('timeout') || errorMessage.includes('network')) {
+          errorMessage = t.scanningError;
+        }
+        
         setResult({
           success: false,
-          message: scanResult?.error || t.errorMessage,
+          message: errorMessage,
         });
         setScanFeedback('error');
       }
     } catch (error) {
-      console.error('Scan error:', error);
+      console.error('Scan processing error:', error);
+      
+      // Analyze the error to determine if it's likely a readability issue
+      const errorStr = error?.toString().toLowerCase() || '';
+      let errorMessage = t.scanningError;
+      
+      if (errorStr.includes('parse') || errorStr.includes('format') || 
+          errorStr.includes('invalid') || errorStr.includes('corrupt') ||
+          errorStr.includes('malformed') || errorStr.includes('decode')) {
+        errorMessage = t.qrUnreadableError;
+      }
+      
       setResult({
         success: false,
-        message: t.errorMessage,
+        message: errorMessage,
       });
       setScanFeedback('error');
     } finally {
+      // Clear timeout
+      if (scanTimeoutRef.current) {
+        clearTimeout(scanTimeoutRef.current);
+        scanTimeoutRef.current = null;
+      }
+      
       setLoading(false);
       setScanning(false);
+      
+      // Reset processing flag after a delay
       setTimeout(() => {
         processingRef.current = false;
         setScanFeedback('idle');
@@ -97,13 +302,51 @@ export default function ScanScreen() {
     setScanning(true);
     setResult(null);
     setScanAttempts(0);
+    setLastScanData('');
+    setConsecutiveFailures(0);
     setScanFeedback('idle');
+    if (scanTimeoutRef.current) {
+      clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+
+    // Auto-trigger unreadable error after 15 seconds of no successful scan
+    scanTimeoutRef.current = setTimeout(() => {
+      if (scanning && !result) {
+        console.log('Auto-triggering unreadable error after timeout');
+        setResult({
+          success: false,
+          message: t.qrUnreadableError,
+        });
+        setScanFeedback('error');
+        setScanning(false);
+      }
+    }, 15000);
   };
+
+  const handleCantScan = () => {
+    setResult({
+      success: false,
+      message: t.qrUnreadableError,
+    });
+    setScanFeedback('error');
+    setScanning(false);
+    if (scanTimeoutRef.current) {
+      clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+  };
+
+
 
   return (
     <View style={styles.container}>
         <StarField />
-        
+        <ScrollView 
+          style={styles.scrollView} 
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+        >
         {/* Hero Header */}
         <View style={styles.heroHeader}>
           <View style={styles.heroGradient} />
@@ -165,10 +408,7 @@ export default function ScanScreen() {
                 style={styles.camera}
                 facing="back"
                 barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                onBarcodeScanned={loading ? undefined : (event) => {
-                  setScanAttempts(prev => prev + 1);
-                  handleBarCodeScanned(event);
-                }}
+                onBarcodeScanned={loading ? undefined : handleBarCodeScanned}
               >
                 <View style={styles.cameraOverlay}>
                   <View style={styles.scanFrame}>
@@ -180,44 +420,54 @@ export default function ScanScreen() {
                   
                   {/* Visual feedback overlay */}
                   <View style={styles.feedbackOverlay}>
-                    {scanFeedback === 'detecting' && (
+                    {scanFeedback === 'detecting' && !loading && (
                       <View style={styles.detectingFeedback}>
                         <Ionicons name="scan" size={24} color="#fff" />
-                        <Text style={styles.feedbackText}>QR-Code erkannt!</Text>
+                        <Text style={styles.feedbackText}>{t.qrCodeDetected}</Text>
                       </View>
                     )}
                     
-                    {scanFeedback === 'processing' && (
+                    {(scanFeedback === 'processing' || loading) && (
                       <View style={styles.processingFeedback}>
-                        <ActivityIndicator size="small" color="#fff" />
-                        <Text style={styles.feedbackText}>Verarbeite Beleg...</Text>
+                        <ActivityIndicator size="large" color="#fff" />
+                        <Text style={styles.feedbackText}>{t.processingReceipt}</Text>
                       </View>
                     )}
                   </View>
-                  
-                  {loading && (
-                    <View style={styles.loadingOverlay}>
-                      <ActivityIndicator size="large" color={Colors.primary} />
-                      <Text style={styles.loadingText}>{t.processingReceipt}</Text>
-                    </View>
-                  )}
                 </View>
               </CameraView>
               
               {/* Scan attempts counter and help */}
-              {scanAttempts > 5 && (
+              {scanAttempts > 3 && (
                 <View style={styles.helpSection}>
-                  <Text style={styles.helpTitle}>Probleme beim Scannen?</Text>
-                  <Text style={styles.helpText}>• Bessere Beleuchtung verwenden</Text>
-                  <Text style={styles.helpText}>• Beleg flach auf Tisch legen</Text>
-                  <Text style={styles.helpText}>• Näher herangehen oder weiter weg</Text>
-                  <Text style={styles.helpText}>• Auf Bildschirm tippen zum Fokussieren</Text>
+                  <Text style={styles.helpTitle}>{t.scanningTrouble}</Text>
+                  <Text style={styles.helpSubtitle}>{t.scanningTips}</Text>
+                  <Text style={styles.helpText}>{t.betterLighting}</Text>
+                  <Text style={styles.helpText}>{t.flatSurface}</Text>
+                  <Text style={styles.helpText}>{t.adjustDistance}</Text>
+                  <Text style={styles.helpText}>{t.tapToFocus}</Text>
+                  
+                  <TouchableOpacity 
+                    style={styles.unreadableTestButton} 
+                    onPress={handleCantScan}
+                  >
+                    <Ionicons name="warning" size={16} color="#FF6B6B" />
+                    <Text style={styles.unreadableTestButtonText}>QR code unreadable?</Text>
+                  </TouchableOpacity>
+                  
+
                 </View>
               )}
               
-              <TouchableOpacity style={styles.cancelButton} onPress={() => setScanning(false)}>
-                <Text style={styles.cancelButtonText}>{t.cancel}</Text>
-              </TouchableOpacity>
+              <View style={styles.cameraButtons}>
+                <TouchableOpacity style={styles.cantScanButton} onPress={handleCantScan}>
+                  <Ionicons name="help-circle" size={16} color="#FF6B6B" />
+                  <Text style={styles.cantScanButtonText}>Can't scan?</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.cancelButton} onPress={() => setScanning(false)}>
+                  <Text style={styles.cancelButtonText}>{t.cancel}</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
 
@@ -236,7 +486,21 @@ export default function ScanScreen() {
                   <Text style={styles.redirectingText}>{t.redirectingToDashboard}</Text>
                 </View>
               ) : (
-                <TouchableOpacity style={styles.retryButton} onPress={() => setResult(null)}>
+                <TouchableOpacity style={styles.retryButton} onPress={() => {
+                  // Reset all scan states for a fresh start
+                  setResult(null);
+                  setScanning(false);
+                  setLoading(false);
+                  setScanFeedback('idle');
+                  setScanAttempts(0);
+                  setLastScanData('');
+                  setConsecutiveFailures(0);
+                  processingRef.current = false;
+                  if (scanTimeoutRef.current) {
+                    clearTimeout(scanTimeoutRef.current);
+                    scanTimeoutRef.current = null;
+                  }
+                }}>
                   <Text style={styles.retryButtonText}>{t.tryAgain}</Text>
                 </TouchableOpacity>
               )}
@@ -291,12 +555,15 @@ export default function ScanScreen() {
             </LinearGradient>
           )}
         </View>
+        </ScrollView>
       </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
+  scrollView: { flex: 1 },
+  scrollContent: { flexGrow: 1 },
   headerTitle: { flexDirection: 'row', alignItems: 'center' },
   logo: { width: 32, height: 32, borderRadius: 8, marginRight: 12 },
   headerTitleText: { fontSize: 18, fontWeight: '700', color: Colors.foreground },
@@ -340,7 +607,34 @@ const styles = StyleSheet.create({
   cornerBR: { bottom: 0, right: 0, borderLeftWidth: 0, borderTopWidth: 0, borderBottomRightRadius: 12 },
   loadingOverlay: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.7)', padding: 24, borderRadius: 12, alignItems: 'center' },
   loadingText: { color: '#fff', marginTop: 12, fontSize: 14 },
-  cancelButton: { backgroundColor: Colors.card, padding: 16, alignItems: 'center', borderTopWidth: 1, borderTopColor: Colors.border },
+  cameraButtons: { 
+    flexDirection: 'row', 
+    backgroundColor: Colors.card, 
+    borderTopWidth: 1, 
+    borderTopColor: Colors.border 
+  },
+  cantScanButton: { 
+    flex: 1, 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    gap: 8, 
+    padding: 16, 
+    backgroundColor: '#FF6B6B' + '15',
+    borderRightWidth: 1,
+    borderRightColor: Colors.border,
+  },
+  cantScanButtonText: { 
+    color: '#FF6B6B', 
+    fontSize: 14, 
+    fontWeight: '600' 
+  },
+  cancelButton: { 
+    flex: 1, 
+    backgroundColor: Colors.card, 
+    padding: 16, 
+    alignItems: 'center' 
+  },
   cancelButtonText: { color: Colors.foreground, fontSize: 16, fontWeight: '500' },
   
   resultCard: { padding: 32, borderRadius: 16, backgroundColor: Colors.card + '80', borderWidth: 1, borderColor: Colors.border + '80', alignItems: 'center' },
@@ -446,6 +740,11 @@ const styles = StyleSheet.create({
     color: Colors.foreground,
     fontSize: 14,
     fontWeight: '600',
+    marginBottom: 4,
+  },
+  helpSubtitle: {
+    color: Colors.mutedForeground,
+    fontSize: 12,
     marginBottom: 8,
   },
   helpText: {
@@ -453,6 +752,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginBottom: 4,
   },
+  unreadableTestButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FF6B6B' + '20',
+    borderWidth: 1,
+    borderColor: '#FF6B6B' + '40',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    marginTop: 12,
+  },
+  unreadableTestButtonText: {
+    color: '#FF6B6B',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
   heroContent: {
     alignItems: 'center',
     position: 'relative',

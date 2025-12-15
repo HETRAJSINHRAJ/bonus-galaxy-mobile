@@ -110,30 +110,33 @@ export default function ProfileScreen() {
           <Text style={styles.email}>{user?.emailAddresses?.[0]?.emailAddress}</Text>
         </View>
 
-        {/* Stats */}
-        <View style={styles.statsContainer}>
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>1,250</Text>
-            <Text style={styles.statLabel}>{t.nequada}</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>12</Text>
-            <Text style={styles.statLabel}>{t.missions}</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{t.gold}</Text>
-            <Text style={styles.statLabel}>{t.tier}</Text>
-          </View>
+        {/* Quick Actions */}
+        <View style={styles.quickActions}>
+          <TouchableOpacity 
+            style={styles.quickActionButton}
+            onPress={() => router.push('/(dashboard)/points')}
+          >
+            <Ionicons name="star" size={24} color="#F59E0B" />
+            <Text style={styles.quickActionText}>{t.points}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={styles.quickActionButton}
+            onPress={() => router.push('/(dashboard)/vouchers')}
+          >
+            <Ionicons name="gift" size={24} color="#10B981" />
+            <Text style={styles.quickActionText}>{t.vouchers}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={styles.quickActionButton}
+            onPress={() => router.push('/(dashboard)/shop')}
+          >
+            <Ionicons name="storefront" size={24} color="#6366F1" />
+            <Text style={styles.quickActionText}>Shop</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Menu Items */}
         <View style={styles.section}>
-          <MenuItem icon="person-outline" title={t.editProfile} onPress={() => {}} />
-          <MenuItem icon="gift-outline" title={t.myRewards} onPress={() => {}} />
-          <MenuItem icon="bar-chart-outline" title={t.activityHistory} onPress={() => {}} />
-          <MenuItem icon="notifications-outline" title={t.notifications} onPress={() => {}} />
           <MenuItem 
             icon="globe-outline" 
             title={t.language} 
@@ -141,7 +144,6 @@ export default function ProfileScreen() {
             onPress={() => setShowLanguageModal(true)} 
           />
           <MenuItem icon="settings-outline" title={t.settings} onPress={() => router.push('/(tabs)/settings')} />
-          <MenuItem icon="help-circle-outline" title={t.helpSupport} onPress={() => {}} />
         </View>
 
         {/* Sign Out Button */}
@@ -249,8 +251,8 @@ const styles = StyleSheet.create({
   name: { fontSize: 28, fontWeight: '700', color: Colors.foreground, marginBottom: Spacing.xs },
   email: { fontSize: 16, color: Colors.mutedForeground },
 
-  // Stats
-  statsContainer: {
+  // Quick Actions
+  quickActions: {
     flexDirection: 'row',
     backgroundColor: Colors.card + '80',
     borderWidth: 1,
@@ -259,11 +261,23 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
     borderRadius: BorderRadius.lg,
     justifyContent: 'space-around',
+    gap: Spacing.md,
   },
-  statItem: { alignItems: 'center' },
-  statValue: { fontSize: 24, fontWeight: '700', color: Colors.primary, marginBottom: Spacing.xs },
-  statLabel: { fontSize: 12, color: Colors.mutedForeground },
-  statDivider: { width: 1, backgroundColor: Colors.border },
+  quickActionButton: {
+    flex: 1,
+    alignItems: 'center',
+    padding: Spacing.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  quickActionText: {
+    fontSize: 12,
+    color: Colors.foreground,
+    marginTop: Spacing.xs,
+    fontWeight: '600',
+  },
 
   // Section
   section: { padding: Spacing.lg },

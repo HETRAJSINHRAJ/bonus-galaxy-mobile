@@ -1,7 +1,12 @@
 import { useState, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as WebBrowser from 'expo-web-browser';
+import { useStripe } from '@stripe/stripe-react-native';
 import { Colors } from '@/constants/Colors';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { useApiClient } from '@/lib/api-client';
 
 interface Bundle {
   id: string;
@@ -26,6 +31,9 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
   const [loading, setLoading] = useState(false);
   const [loadingPoints, setLoadingPoints] = useState(false);
   const isNavigatingRef = useRef(false);
+  const { t } = useLanguage();
+  const apiClient = useApiClient();
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const handleStripePurchase = async () => {
     if (isNavigatingRef.current) return;
@@ -33,48 +41,75 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
     setLoading(true);
     
     try {
-      // For mobile, we'll use a different approach than web
-      // We'll call our API endpoint that handles Stripe checkout
-      const response = await fetch('https://api.bonus-galaxy.com/api/checkout', {
+      // Create payment intent on the server
+      const response = await apiClient['request']('/create-payment-intent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           bundleId: bundle.id,
           price: bundle.price,
           name: bundle.name,
-          platform: 'mobile',
+          currency: 'eur',
         }),
       });
 
-      const data = await response.json();
-      
-      if (data.url) {
-        // For mobile, we'll open the Stripe checkout URL in a webview
-        // or redirect to a mobile-optimized checkout page
-        isNavigatingRef.current = true;
-        
-        // In a real implementation, you would:
-        // 1. Use Expo WebBrowser to open the Stripe checkout URL
-        // 2. Handle the redirect back to the app after payment
-        // 3. For now, we'll simulate success
-        
-        Alert.alert(
-          'Stripe Checkout',
-          'In der echten App würde der Stripe-Checkout geöffnet. Für die Demo wird der Kauf als erfolgreich betrachtet.',
-          [
-            {
-              text: 'OK',
-              onPress: () => onPurchaseSuccess('stripe'),
-            },
-          ]
-        );
-      } else {
-        Alert.alert('Fehler', 'Die Zahlungsseite konnte nicht geladen werden.');
-        setLoading(false);
+      if (!response.paymentIntent || !response.ephemeralKey || !response.customer) {
+        throw new Error('Invalid payment setup response');
       }
+
+      // Initialize the payment sheet
+      const { error: initError } = await initPaymentSheet({
+        merchantDisplayName: 'Bonus Galaxy',
+        customerId: response.customer,
+        customerEphemeralKeySecret: response.ephemeralKey,
+        paymentIntentClientSecret: response.paymentIntent,
+        allowsDelayedPaymentMethods: true,
+        defaultBillingDetails: {
+          name: 'Bonus Galaxy Customer',
+        },
+        appearance: {
+          colors: {
+            primary: '#6366F1',
+            background: '#0a1628',
+            componentBackground: '#1e293b',
+            componentBorder: '#334155',
+            componentDivider: '#475569',
+            primaryText: '#ffffff',
+            secondaryText: '#94a3b8',
+            componentText: '#ffffff',
+            placeholderText: '#64748b',
+          },
+        },
+      });
+
+      if (initError) {
+        console.error('Payment sheet init error:', initError);
+        Alert.alert(t.error, 'Payment setup failed. Please try again.');
+        setLoading(false);
+        return;
+      }
+
+      // Present the payment sheet
+      const { error: paymentError } = await presentPaymentSheet();
+
+      if (paymentError) {
+        if (paymentError.code === 'Canceled') {
+          // User cancelled - just reset loading state
+          setLoading(false);
+          return;
+        }
+        console.error('Payment error:', paymentError);
+        Alert.alert(t.error, paymentError.message || 'Payment failed. Please try again.');
+        setLoading(false);
+        return;
+      }
+
+      // Payment succeeded
+      isNavigatingRef.current = true;
+      onPurchaseSuccess('stripe');
+
     } catch (error) {
-      console.error('Error:', error);
-      Alert.alert('Fehler', 'Keine Verbindung möglich. Bitte überprüfen Sie Ihre Internetverbindung.');
+      console.error('Stripe purchase error:', error);
+      Alert.alert(t.error, 'Payment setup failed. Please check your connection and try again.');
       if (!isNavigatingRef.current) {
         setLoading(false);
       }
@@ -85,35 +120,38 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
     if (isNavigatingRef.current) return;
     
     if (userPoints < bundle.pointsCost!) {
-      Alert.alert('Nicht genügend Punkte', 'Sammeln Sie mehr Punkte durch das Scannen von Belegen.');
+      Alert.alert(t.notEnoughPoints, 'Sammeln Sie mehr Punkte durch das Scannen von Belegen.');
       return;
     }
     
     setLoadingPoints(true);
     
     try {
-      const response = await fetch('https://api.bonus-galaxy.com/api/vouchers/purchase-with-points', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bundleId: bundle.id,
-          pointsCost: bundle.pointsCost,
-          voucherCount: bundle.voucherCount || 10,
-        }),
-      });
-
-      const data = await response.json();
+      // Use the existing API client method
+      const data = await apiClient.purchaseVoucher(bundle.id, bundle.pointsCost!);
       
-      if (data.success) {
-        isNavigatingRef.current = true;
-        onPurchaseSuccess('points');
-      } else {
-        Alert.alert('Fehler', data.error || 'Nicht genügend Punkte verfügbar.');
-        setLoadingPoints(false);
-      }
+      // If we get here, the purchase was successful
+      isNavigatingRef.current = true;
+      onPurchaseSuccess('points');
     } catch (error) {
       console.error('Error:', error);
-      Alert.alert('Fehler', 'Keine Verbindung möglich. Bitte überprüfen Sie Ihre Internetverbindung.');
+      
+      // Parse API error messages
+      let errorMessage = 'Keine Verbindung möglich. Bitte überprüfen Sie Ihre Internetverbindung.';
+      
+      if (error instanceof Error) {
+        if (error.message.includes('Insufficient points')) {
+          errorMessage = t.notEnoughPoints + '. Bitte sammeln Sie mehr Punkte durch das Scannen von Belegen.';
+        } else if (error.message.includes('400')) {
+          errorMessage = 'Ungültige Anfrage. Bitte versuchen Sie es erneut.';
+        } else if (error.message.includes('401')) {
+          errorMessage = 'Bitte melden Sie sich erneut an.';
+        } else if (error.message.includes('500')) {
+          errorMessage = 'Server-Fehler. Bitte versuchen Sie es später erneut.';
+        }
+      }
+      
+      Alert.alert(t.error, errorMessage);
       if (!isNavigatingRef.current) {
         setLoadingPoints(false);
       }
@@ -130,10 +168,21 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
         bundle.popular ? styles.popularCard : styles.normalCard,
       ]}
     >
+      {/* Gradient Background */}
+      <LinearGradient
+        colors={bundle.popular 
+          ? ['rgba(99, 102, 241, 0.1)', 'rgba(147, 51, 234, 0.05)', 'transparent']
+          : ['rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0.02)', 'transparent']
+        }
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.cardGradient}
+      />
+      
       {bundle.popular && (
         <View style={styles.popularBadge}>
           <Ionicons name="sparkles" size={12} color="#fff" />
-          <Text style={styles.popularBadgeText}>Beliebteste Wahl</Text>
+          <Text style={styles.popularBadgeText}>{t.popularChoice}</Text>
         </View>
       )}
       
@@ -152,18 +201,21 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
           </View>
           <View style={styles.savingsRow}>
             <View style={styles.savingsBadge}>
-              <Text style={styles.savingsText}>Spare €{savings}</Text>
+              <Text style={styles.savingsText}>{t.save} €{savings}</Text>
             </View>
-            <Text style={styles.savingsPercent}>({savingsPercent}% Rabatt)</Text>
+            <Text style={styles.savingsPercent}>({savingsPercent}% {t.discount})</Text>
           </View>
         </View>
 
+        {/* Separator */}
+        <View style={styles.separator} />
+        
         {/* Features */}
         <View style={styles.features}>
           {bundle.features.map((feature, index) => (
             <View key={index} style={styles.featureItem}>
               <View style={styles.featureIcon}>
-                <Ionicons name="checkmark" size={12} color="#10B981" />
+                <Ionicons name="checkmark" size={14} color="#10B981" />
               </View>
               <Text style={styles.featureText}>{feature}</Text>
             </View>
@@ -188,7 +240,7 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
             ) : (
               <>
                 <Ionicons name="card" size={16} color="#fff" />
-                <Text style={styles.paymentButtonText}>Mit Karte kaufen - €{bundle.price}</Text>
+                <Text style={styles.paymentButtonText}>{t.buyWithCard} - €{bundle.price}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -212,7 +264,7 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
                 <>
                   <Ionicons name="star" size={16} color="#F59E0B" />
                   <Text style={styles.pointsButtonText}>
-                    Mit Punkten kaufen - {bundle.pointsCost.toLocaleString()} Punkte
+                    {t.buyWithPoints} - {bundle.pointsCost.toLocaleString()} Punkte
                   </Text>
                 </>
               )}
@@ -220,7 +272,7 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
             
             {userPoints < bundle.pointsCost && (
               <Text style={styles.insufficientPointsText}>
-                Nicht genügend Punkte (Du hast: {userPoints.toLocaleString()})
+                {t.notEnoughPoints} ({t.youHavePoints}: {userPoints.toLocaleString()})
               </Text>
             )}
           </>
@@ -232,38 +284,51 @@ export function VoucherCard({ bundle, userPoints = 0, onPurchaseSuccess }: Vouch
 
 const styles = StyleSheet.create({
   card: {
-    padding: 16,
-    borderRadius: 16,
-    marginBottom: 16,
-    borderWidth: 1,
+    marginBottom: 24,
+    borderRadius: 24,
+    overflow: 'hidden',
+    position: 'relative',
   },
   normalCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   popularCard: {
-    backgroundColor: 'rgba(99, 102, 241, 0.1)',
-    borderColor: 'rgba(99, 102, 241, 0.5)',
-    shadowColor: '#6366F1',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
+    backgroundColor: 'rgba(99, 102, 241, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(99, 102, 241, 0.25)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 16,
     elevation: 8,
+  },
+  cardGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 24,
   },
   popularBadge: {
     position: 'absolute',
-    top: -10,
-    left: '50%',
-    transform: [{ translateX: -50 }],
+    top: 16,
+    right: 16,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     backgroundColor: '#6366F1',
     paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    paddingVertical: 6,
+    borderRadius: 20,
+    zIndex: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 4,
   },
   popularBadgeText: {
     color: '#fff',
@@ -271,103 +336,131 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   content: {
-    marginBottom: 16,
+    padding: 24,
+    paddingBottom: 0,
+    position: 'relative',
+    zIndex: 1,
   },
   header: {
-    marginBottom: 12,
+    marginBottom: 20,
   },
   name: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 22,
+    fontWeight: '800',
     color: Colors.foreground,
-    marginBottom: 4,
+    marginBottom: 8,
+    letterSpacing: -0.3,
   },
   description: {
-    fontSize: 12,
+    fontSize: 14,
     color: Colors.mutedForeground,
+    lineHeight: 20,
+    opacity: 0.8,
   },
   pricing: {
-    marginBottom: 16,
+    marginBottom: 24,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 8,
-    marginBottom: 4,
+    justifyContent: 'center',
+    gap: 12,
+    marginBottom: 8,
   },
   price: {
-    fontSize: 24,
-    fontWeight: '700',
+    fontSize: 32,
+    fontWeight: '900',
     color: Colors.foreground,
+    letterSpacing: -1,
   },
   originalPrice: {
-    fontSize: 16,
+    fontSize: 20,
     color: Colors.mutedForeground,
     textDecorationLine: 'line-through',
+    opacity: 0.6,
   },
   savingsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
   },
   savingsBadge: {
     backgroundColor: 'rgba(16, 185, 129, 0.2)',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
   },
   savingsText: {
     color: '#10B981',
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '700',
   },
   savingsPercent: {
-    fontSize: 12,
+    fontSize: 13,
     color: Colors.mutedForeground,
+    opacity: 0.8,
+  },
+  separator: {
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    marginVertical: 20,
+    marginHorizontal: -24,
   },
   features: {
-    gap: 8,
+    gap: 12,
+    marginBottom: 24,
   },
   featureItem: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 4,
   },
   featureIcon: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 2,
   },
   featureText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 14,
     color: Colors.mutedForeground,
+    lineHeight: 20,
   },
   paymentSection: {
-    gap: 8,
+    padding: 24,
+    paddingTop: 0,
+    gap: 12,
+    position: 'relative',
+    zIndex: 1,
   },
   paymentButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 12,
+    paddingVertical: 18,
+    paddingHorizontal: 24,
+    borderRadius: 16,
+    minHeight: 56,
   },
   stripeButtonPopular: {
     backgroundColor: '#6366F1',
-    shadowColor: '#6366F1',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.2,
     shadowRadius: 8,
-    elevation: 8,
+    elevation: 6,
   },
   stripeButtonNormal: {
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
@@ -376,26 +469,29 @@ const styles = StyleSheet.create({
   },
   paymentButtonText: {
     color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   pointsButton: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
     borderWidth: 1,
     borderColor: 'rgba(245, 158, 11, 0.3)',
   },
   pointsButtonDisabled: {
-    opacity: 0.5,
+    opacity: 0.4,
   },
   pointsButtonText: {
     color: '#F59E0B',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   insufficientPointsText: {
-    fontSize: 10,
+    fontSize: 12,
     color: '#EF4444',
     textAlign: 'center',
-    marginTop: 4,
+    marginTop: 8,
+    opacity: 0.8,
   },
 });

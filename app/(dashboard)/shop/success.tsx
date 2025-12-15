@@ -2,30 +2,34 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-nati
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Colors } from '@/constants/theme';
+import { Colors } from '@/constants/Colors';
 import { StarField } from '@/components/StarField';
+import { useLanguage } from '@/contexts/LanguageContext';
 
-const nextSteps = [
-  {
-    icon: 'mail' as const,
-    text: 'Du erhältst eine Bestätigungs-E-Mail mit allen Details',
-  },
-  {
-    icon: 'gift' as const,
-    text: 'Deine Gutscheine findest du unter "Meine Gutscheine"',
-  },
-  {
-    icon: 'cash' as const,
-    text: 'Eventuelle Bonuspunkte wurden deinem Konto gutgeschrieben',
-  },
-];
+// Next steps will be created inside component to use translations
 
 export default function ShopSuccessScreen() {
   const router = useRouter();
   const { payment } = useLocalSearchParams<{ payment?: string }>();
+  const { t } = useLanguage();
   
   // Payment parameter can be used for conditional rendering in the future
   console.log('Payment method:', payment);
+
+  const nextSteps = [
+    {
+      icon: 'mail' as const,
+      text: 'Du erhältst eine Bestätigungs-E-Mail mit allen Details',
+    },
+    {
+      icon: 'gift' as const,
+      text: 'Deine Gutscheine findest du unter "Meine Gutscheine"',
+    },
+    {
+      icon: 'cash' as const,
+      text: 'Eventuelle Bonuspunkte wurden deinem Konto gutgeschrieben',
+    },
+  ];
 
   return (
     <ScrollView style={styles.container}>
@@ -63,7 +67,7 @@ export default function ShopSuccessScreen() {
             
             {/* Message */}
             <View style={styles.messageContainer}>
-              <Text style={styles.successTitle}>Zahlung erfolgreich!</Text>
+              <Text style={styles.successTitle}>{t.successful}</Text>
               <Text style={styles.successSubtitle}>
                 Vielen Dank für deinen Kauf. Deine Gutscheine wurden erfolgreich freigeschaltet.
               </Text>
@@ -93,7 +97,7 @@ export default function ShopSuccessScreen() {
                 style={styles.primaryButton}
                 onPress={() => router.push('/(dashboard)/vouchers')}
               >
-                <Text style={styles.primaryButtonText}>Meine Gutscheine ansehen</Text>
+                <Text style={styles.primaryButtonText}>{t.myVouchers}</Text>
                 <Ionicons name="arrow-forward" size={16} color="#fff" />
               </TouchableOpacity>
               
@@ -102,7 +106,7 @@ export default function ShopSuccessScreen() {
                 onPress={() => router.push('/(dashboard)/shop')}
               >
                 <Ionicons name="bag" size={16} color="#fff" />
-                <Text style={styles.secondaryButtonText}>Weitere Gutscheine kaufen</Text>
+                <Text style={styles.secondaryButtonText}>{t.buyMore}</Text>
               </TouchableOpacity>
             </View>
 
@@ -121,7 +125,7 @@ export default function ShopSuccessScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.dark.background,
+    backgroundColor: Colors.background,
   },
   mainContent: {
     flex: 1,

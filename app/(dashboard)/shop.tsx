@@ -8,6 +8,7 @@ import { Colors } from '@/constants/Colors';
 import { StarField } from '@/components/StarField';
 import { usePoints } from '@/hooks/useData';
 import { VoucherCard } from '@/components/shop/VoucherCard';
+import { useState, useRef } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 
 const voucherBundles = [
@@ -62,28 +63,7 @@ const voucherBundles = [
   },
 ];
 
-const steps = [
-  {
-    icon: 'bag',
-    title: 'Bundle wählen',
-    description: 'Wähle dein gewünschtes Gutschein-Bundle',
-  },
-  {
-    icon: 'card',
-    title: 'Sicher bezahlen',
-    description: 'Bezahle sicher mit Stripe oder Punkten',
-  },
-  {
-    icon: 'flash',
-    title: 'Sofort erhalten',
-    description: 'Erhalte sofortigen Zugang zu deinen Gutscheinen',
-  },
-  {
-    icon: 'gift',
-    title: 'Einlösen',
-    description: 'Löse die Gutscheine bei unseren Partnern ein',
-  },
-];
+// Steps will be created inside component to use translations
 
 export default function ShopScreen() {
   const { isSignedIn, isLoaded } = useAuth();
@@ -96,6 +76,29 @@ export default function ShopScreen() {
   }
 
   const userPoints = points?.balance || 0;
+
+  const steps = [
+    {
+      icon: 'bag',
+      title: t.chooseBundle,
+      description: t.chooseBundleDesc,
+    },
+    {
+      icon: 'card',
+      title: t.securePayment,
+      description: t.securePaymentDesc,
+    },
+    {
+      icon: 'flash',
+      title: t.instantDelivery,
+      description: t.instantDeliveryDesc,
+    },
+    {
+      icon: 'gift',
+      title: t.redeemVouchers,
+      description: t.redeemVouchersDesc,
+    },
+  ];
 
   const handlePurchaseSuccess = async (paymentMethod: 'stripe' | 'points') => {
     // Refresh points after purchase
@@ -110,7 +113,7 @@ export default function ShopScreen() {
       <View style={[styles.container, styles.loadingContainer]}>
         <StarField />
         <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.loadingText}>Loading shop...</Text>
+        <Text style={styles.loadingText}>{t.loading}</Text>
       </View>
     );
   }
@@ -137,9 +140,9 @@ export default function ShopScreen() {
                 <Ionicons name="sparkles" size={32} color="#fff" />
               </LinearGradient>
             </View>
-            <Text style={styles.heroTitle}>Gutscheine kaufen</Text>
+            <Text style={styles.heroTitle}>{t.shopTitle}</Text>
             <Text style={styles.heroSubtitle}>
-              Kaufe unsere exklusiven Gutschein-Bundles und spare bei unseren Partnern.
+              {t.shopSubtitle}
             </Text>
           </View>
         </View>
@@ -170,7 +173,7 @@ export default function ShopScreen() {
 
           {/* How it works */}
           <View style={styles.stepsSection}>
-            <Text style={styles.stepsTitle}>Wie funktioniert es?</Text>
+            <Text style={styles.stepsTitle}>{t.howItWorks}</Text>
             <View style={styles.stepsGrid}>
               {steps.map((step, index) => (
                 <View key={index} style={styles.stepItem}>
@@ -195,15 +198,15 @@ export default function ShopScreen() {
           <View style={styles.trustBadges}>
             <View style={styles.trustBadge}>
               <View style={styles.trustBadgeDot} />
-              <Text style={styles.trustBadgeText}>Sichere Zahlung mit Stripe</Text>
+              <Text style={styles.trustBadgeText}>{t.secureStripePayment}</Text>
             </View>
             <View style={styles.trustBadge}>
               <View style={styles.trustBadgeDot} />
-              <Text style={styles.trustBadgeText}>Sofortige Zustellung</Text>
+              <Text style={styles.trustBadgeText}>{t.instantDeliveryBadge}</Text>
             </View>
             <View style={styles.trustBadge}>
               <View style={styles.trustBadgeDot} />
-              <Text style={styles.trustBadgeText}>30 Tage Geld-zurück-Garantie</Text>
+              <Text style={styles.trustBadgeText}>{t.moneyBackGuarantee}</Text>
             </View>
           </View>
         </View>
@@ -218,21 +221,40 @@ const styles = StyleSheet.create({
   loadingContainer: { justifyContent: 'center', alignItems: 'center' },
   loadingText: { marginTop: 16, fontSize: 16, color: Colors.mutedForeground },
 
-  heroHeader: { alignItems: 'center', paddingVertical: 24, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: Colors.border + '4D' },
+  heroHeader: { alignItems: 'center', paddingVertical: 32, paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: Colors.border + '4D' },
   heroGradient: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(147, 51, 234, 0.5)', opacity: 0.5 },
   heroGradient2: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(99, 102, 241, 0.5)', opacity: 0.5 },
   heroContent: { alignItems: 'center', position: 'relative', zIndex: 1 },
   heroIconContainer: { marginBottom: 16 },
   heroIconGradient: { width: 64, height: 64, borderRadius: 16, alignItems: 'center', justifyContent: 'center', shadowColor: '#6366F1', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 8 },
-  heroTitle: { fontSize: 24, fontWeight: '700', color: Colors.foreground, marginBottom: 8, textAlign: 'center' },
-  heroSubtitle: { fontSize: 14, color: Colors.mutedForeground, textAlign: 'center' },
+  heroTitle: { fontSize: 28, fontWeight: '800', color: Colors.foreground, marginBottom: 12, textAlign: 'center', letterSpacing: -0.5 },
+  heroSubtitle: { fontSize: 16, color: Colors.mutedForeground, textAlign: 'center', lineHeight: 24, opacity: 0.8 },
 
-  content: { padding: 16 },
-  pointsCard: { padding: 16, borderRadius: 16, marginBottom: 24, borderWidth: 1, borderColor: 'rgba(245, 158, 11, 0.3)' },
-  pointsLabel: { fontSize: 12, color: Colors.mutedForeground, marginBottom: 4 },
-  pointsValue: { fontSize: 24, fontWeight: '700', color: '#F59E0B', textAlign: 'center' },
+  content: { padding: 20 },
+  pointsCard: { 
+    padding: 20, 
+    borderRadius: 20, 
+    marginBottom: 32, 
+    borderWidth: 1, 
+    borderColor: 'rgba(245, 158, 11, 0.3)',
+    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+  },
+  pointsLabel: { 
+    fontSize: 14, 
+    color: Colors.mutedForeground, 
+    marginBottom: 8, 
+    textAlign: 'center',
+    fontWeight: '500',
+  },
+  pointsValue: { 
+    fontSize: 28, 
+    fontWeight: '800', 
+    color: '#F59E0B', 
+    textAlign: 'center',
+    letterSpacing: -0.5,
+  },
 
-  vouchersSection: { marginBottom: 24 },
+  vouchersSection: { marginBottom: 32 },
   stepsSection: { padding: 20, borderRadius: 20, backgroundColor: 'rgba(255, 255, 255, 0.05)', borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.1)', marginBottom: 24 },
   stepsTitle: { fontSize: 18, fontWeight: '600', color: Colors.foreground, marginBottom: 16, textAlign: 'center' },
   stepsGrid: { gap: 12 },

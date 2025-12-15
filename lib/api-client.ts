@@ -112,11 +112,27 @@ class ApiClient {
   }
 
   // Receipt scanning
-  async scanReceipt(qrCode: string): Promise<{ success: boolean; points: number; amount: number; receipt: Receipt }> {
-    return this.request('/mobile/scan', {
-      method: 'POST',
-      body: JSON.stringify({ qrCode }),
-    });
+  async scanReceipt(qrCode: string): Promise<{ success: boolean; points: number; amount: number; receipt: Receipt; error?: string }> {
+    try {
+      // Use the mobile-specific endpoint that now has the same logic as web app
+      return await this.request('/mobile/scan', {
+        method: 'POST',
+        body: JSON.stringify({ qrCode }),
+      });
+    } catch (error) {
+      // Handle API errors and return them in a consistent format
+      if (error instanceof Error) {
+        const errorMessage = error.message;
+        return {
+          success: false,
+          points: 0,
+          amount: 0,
+          receipt: {} as Receipt,
+          error: errorMessage,
+        };
+      }
+      throw error;
+    }
   }
 
   async getReceipts(limit = 20): Promise<Receipt[]> {

@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { ScrollView, View, Text, StyleSheet, TouchableOpacity, Alert, RefreshControl, ActivityIndicator } from 'react-native';
 import { useAuth, useUser } from '@clerk/clerk-expo';
-import { useRouter, Redirect } from 'expo-router';
+import { useRouter, Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Colors } from '@/constants/Colors';
@@ -17,12 +17,80 @@ export default function DashboardScreen() {
   const { user } = useUser();
   const router = useRouter();
   const { t } = useLanguage();
+  const params = useLocalSearchParams();
   const [refreshing, setRefreshing] = useState(false);
+  const [silentRefreshing, setSilentRefreshing] = useState(false);
+  const [showScanSuccess, setShowScanSuccess] = useState(false);
+  const hasRefreshedOnFocus = useRef(false);
+  const isInitialLoad = useRef(true);
+  const hasShownSuccessForScan = useRef(false);
 
   // Use real data hooks
   const { stats: dashboardStats, loading: statsLoading, error: statsError, refetch: refetchStats } = useDashboardStats();
   const { points, loading: pointsLoading, refetch: refetchPoints } = usePoints();
   const { receipts, loading: receiptsLoading, refetch: refetchReceipts } = useReceipts(5);
+
+  // Create stable references to refetch functions
+  const refetchStatsRef = useRef(refetchStats);
+  const refetchPointsRef = useRef(refetchPoints);
+  const refetchReceiptsRef = useRef(refetchReceipts);
+  
+  // Update refs when functions change
+  refetchStatsRef.current = refetchStats;
+  refetchPointsRef.current = refetchPoints;
+  refetchReceiptsRef.current = refetchReceipts;
+
+  // Handle success parameter from scan screen
+  useEffect(() => {
+    if (params.scanSuccess === 'true' && !hasShownSuccessForScan.current) {
+      hasShownSuccessForScan.current = true;
+      setShowScanSuccess(true);
+      setTimeout(() => setShowScanSuccess(false), 3000);
+      
+      // Clear the parameter to prevent showing again
+      router.setParams({ scanSuccess: undefined });
+    }
+  }, [params.scanSuccess, router]);
+
+  // Refresh data once when screen comes into focus (e.g., after scanning)
+  useFocusEffect(
+    useCallback(() => {
+      // Mark that initial load is complete immediately on first focus
+      const wasInitialLoad = isInitialLoad.current;
+      if (wasInitialLoad) {
+        isInitialLoad.current = false;
+      }
+      
+      // Only refresh once per focus to avoid infinite loops
+      if (!hasRefreshedOnFocus.current) {
+        hasRefreshedOnFocus.current = true;
+        
+        // Use a small delay to ensure smooth navigation
+        const refreshTimer = setTimeout(async () => {
+          setSilentRefreshing(true);
+          try {
+            // Call refetch functions using stable refs
+            await Promise.all([
+              refetchStatsRef.current(),
+              refetchPointsRef.current(), 
+              refetchReceiptsRef.current(),
+            ]);
+          } catch (error) {
+            console.error('Focus refresh error:', error);
+          } finally {
+            setSilentRefreshing(false);
+          }
+        }, 100); // Reduced delay for faster refresh
+
+        return () => clearTimeout(refreshTimer);
+      }
+      
+      // Reset the flag when the screen loses focus
+      return () => {
+        hasRefreshedOnFocus.current = false;
+      };
+    }, []) // Empty dependency array to prevent infinite loops
+  );
 
   if (isLoaded && !isSignedIn) {
     return <Redirect href="/(auth)/sign-in" />;
@@ -141,7 +209,7 @@ export default function DashboardScreen() {
         <ScrollView 
           style={styles.scrollView} 
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing || silentRefreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
         >
           {/* Hero Header */}
           <View style={styles.heroHeader}>
@@ -172,6 +240,25 @@ export default function DashboardScreen() {
           </View>
 
           <View style={styles.content}>
+            {/* Success Banner */}
+            {showScanSuccess && (
+              <View style={styles.successBanner}>
+                <View style={styles.successIconContainer}>
+                  <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+                </View>
+                <View style={styles.successContent}>
+                  <Text style={styles.successTitle}>Receipt Scanned Successfully!</Text>
+                  <Text style={styles.successSubtitle}>Your points and data have been updated</Text>
+                </View>
+                <TouchableOpacity 
+                  style={styles.successCloseButton}
+                  onPress={() => setShowScanSuccess(false)}
+                >
+                  <Ionicons name="close" size={16} color="#10B981" />
+                </TouchableOpacity>
+              </View>
+            )}
+
             {/* Stats Grid */}
             <View style={styles.statsGrid}>
               {stats.map((stat, index) => (
@@ -741,6 +828,48 @@ const styles = StyleSheet.create({
     fontSize: 10, 
     color: Colors.mutedForeground,
     textAlign: 'center',
+  },
+
+  // Success banner
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#10B981' + '15',
+    borderWidth: 1,
+    borderColor: '#10B981' + '40',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 20,
+    gap: 12,
+  },
+  successIconContainer: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#10B981' + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  successContent: {
+    flex: 1,
+  },
+  successTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#10B981',
+    marginBottom: 2,
+  },
+  successSubtitle: {
+    fontSize: 12,
+    color: '#10B981' + 'CC',
+  },
+  successCloseButton: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#10B981' + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   // Loading and error states

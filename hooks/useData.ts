@@ -205,11 +205,21 @@ export function useReceipts(limit = 20) {
       if (result?.success) {
         // Refresh receipts after successful scan
         await fetchReceipts(false);
+        return result;
+      } else {
+        // Return the error result for proper error handling
+        return result;
       }
-      return result;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to scan receipt');
-      return null;
+      const errorMessage = err instanceof Error ? err.message : 'Failed to scan receipt';
+      setError(errorMessage);
+      return {
+        success: false,
+        points: 0,
+        amount: 0,
+        receipt: {} as Receipt,
+        error: errorMessage,
+      };
     } finally {
       setLoading(false);
     }
