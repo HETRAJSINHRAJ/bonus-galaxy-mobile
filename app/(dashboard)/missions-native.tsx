@@ -18,26 +18,51 @@ interface Mission {
   id: string;
   title: string;
   description: string;
-  reward: number;
-  difficulty: 'easy' | 'medium' | 'hard';
-  timeLimit?: string;
-  completed: boolean;
-  locked: boolean;
-  category: 'daily' | 'weekly' | 'special' | 'story';
+  shortDescription?: string;
+  type: 'daily' | 'weekly' | 'one_time' | 'special';
+  category: string;
+  difficulty?: string;
+  pointsReward: number;
+  bonusReward?: number;
+  requirements: any;
+  imageUrl?: string;
+  iconName?: string;
+  isFeatured: boolean;
+  maxCompletions?: number;
+  partnerName?: string;
+  partnerLogoUrl?: string;
+  status: 'not_started' | 'in_progress' | 'completed';
+  progress: any;
+  currentStep: number;
+  totalSteps: number;
+  completionCount: number;
+  isAvailable: boolean;
+  canComplete: boolean;
 }
 
 interface MissionStats {
-  totalNequada: number;
-  completedCount: number;
-  totalCount: number;
+  total: number;
+  completed: number;
+  inProgress: number;
+}
+
+interface MissionsResponse {
+  missions: {
+    featured: Mission[];
+    daily: Mission[];
+    weekly: Mission[];
+    special: Mission[];
+    all: Mission[];
+  };
+  stats: MissionStats;
 }
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL || 'https://bonus-galaxy-demo.vercel.app/api';
 
 export default function MissionsNativeScreen() {
   const { t } = useLanguage();
-  const [missions, setMissions] = useState<Mission[]>([]);
-  const [stats, setStats] = useState<MissionStats>({ totalNequada: 0, completedCount: 0, totalCount: 0 });
+  const [allMissions, setAllMissions] = useState<Mission[]>([]);
+  const [stats, setStats] = useState<MissionStats>({ total: 0, completed: 0, inProgress: 0 });
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -45,8 +70,12 @@ export default function MissionsNativeScreen() {
 
   const fetchMissions = async () => {
     try {
-      console.log('Fetching missions from:', `${API_URL}/public-missions`);
-      const response = await fetch(`${API_URL}/public-missions`);
+      console.log('Fetching missions from:', `${API_URL}/mobile/missions`);
+      const response = await fetch(`${API_URL}/mobile/missions`, {
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
       
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -57,14 +86,14 @@ export default function MissionsNativeScreen() {
         throw new Error('API returned non-JSON response (likely HTML error page)');
       }
       
-      const data = await response.json();
+      const data: MissionsResponse = await response.json();
       
-      if (data.success) {
-        setMissions(data.data.missions);
-        setStats(data.data.stats);
+      if (data.missions && data.stats) {
+        setAllMissions(data.missions.all);
+        setStats(data.stats);
         setError(false);
       } else {
-        throw new Error(data.error || 'API returned error response');
+        throw new Error('Invalid API response structure');
       }
     } catch (err) {
       console.error('Failed to fetch missions:', err);
@@ -84,24 +113,29 @@ export default function MissionsNativeScreen() {
     fetchMissions();
   };
 
-  const filteredMissions = missions.filter(mission => 
-    selectedCategory === 'all' || mission.category === selectedCategory
-  );
+  const filteredMissions = allMissions.filter(mission => {
+    if (selectedCategory === 'all') return true;
+    if (selectedCategory === 'featured') return mission.isFeatured;
+    return mission.type === selectedCategory;
+  });
 
-  const getDifficultyColor = (difficulty: Mission['difficulty']) => {
-    switch (difficulty) {
+  const getDifficultyColor = (difficulty?: string) => {
+    if (!difficulty) return Colors.primary;
+    switch (difficulty.toLowerCase()) {
       case 'easy': return Colors.success;
       case 'medium': return '#f59e0b';
       case 'hard': return Colors.destructive;
+      default: return Colors.primary;
     }
   };
 
-  const getCategoryIcon = (category: Mission['category']) => {
-    switch (category) {
+  const getCategoryIcon = (type: string) => {
+    switch (type) {
       case 'daily': return 'time-outline';
       case 'weekly': return 'calendar-outline';
       case 'special': return 'star-outline';
-      case 'story': return 'rocket-outline';
+      case 'one_time': return 'rocket-outline';
+      default: return 'star-outline';
     }
   };
 
@@ -160,14 +194,19 @@ export default function MissionsNativeScreen() {
       {/* Stats */}
       <View style={styles.statsContainer}>
         <View style={styles.statCard}>
-          <Ionicons name="diamond-outline" size={20} color="#f59e0b" />
-          <Text style={styles.statValue}>{stats.totalNequada.toLocaleString()}</Text>
-          <Text style={styles.statLabel}>Nequada</Text>
+          <Ionicons name="list-outline" size={20} color={Colors.primary} />
+          <Text style={styles.statValue}>{stats.total}</Text>
+          <Text style={styles.statLabel}>Missionen</Text>
         </View>
         <View style={styles.statCard}>
-          <Ionicons name="trophy-outline" size={20} color={Colors.primary} />
-          <Text style={styles.statValue}>{stats.completedCount}/{stats.totalCount}</Text>
+          <Ionicons name="trophy-outline" size={20} color={Colors.success} />
+          <Text style={styles.statValue}>{stats.completed}</Text>
           <Text style={styles.statLabel}>Abgeschlossen</Text>
+        </View>
+        <View style={styles.statCard}>
+          <Ionicons name="sync-outline" size={20} color="#f59e0b" />
+          <Text style={styles.statValue}>{stats.inProgress}</Text>
+          <Text style={styles.statLabel}>In Bearbeitung</Text>
         </View>
       </View>
 
@@ -175,9 +214,9 @@ export default function MissionsNativeScreen() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryContainer}>
         {[
           { key: 'all', label: 'Alle', icon: 'star-outline' },
+          { key: 'featured', label: 'Empfohlen', icon: 'flame-outline' },
           { key: 'daily', label: 'Täglich', icon: 'time-outline' },
           { key: 'weekly', label: 'Wöchentlich', icon: 'calendar-outline' },
-          { key: 'story', label: 'Story', icon: 'rocket-outline' },
           { key: 'special', label: 'Spezial', icon: 'gift-outline' }
         ].map((category) => (
           <TouchableOpacity
@@ -200,60 +239,103 @@ export default function MissionsNativeScreen() {
               {category.label}
             </Text>
           </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      {/* Missions List */}
-      <View style={styles.missionsContainer}>
-        {filteredMissions.map((mission) => (
-          <View key={mission.id} style={[
-            styles.missionCard,
-            mission.completed && styles.missionCardCompleted,
-            mission.locked && styles.missionCardLocked
-          ]}>
-            {/* Status Icon */}
-            <View style={styles.missionHeader}>
-              <View style={styles.missionMeta}>
-                <View style={styles.categoryBadge}>
-                  <Ionicons name={getCategoryIcon(mission.category) as any} size={12} color={Colors.foreground} />
-                  <Text style={styles.categoryText}>{mission.category}</Text>
+        ))}length === 0 ? (
+          <View style={styles.emptyState}>
+            <Ionicons name="planet-outline" size={64} color={Colors.muted} />
+            <Text style={styles.emptyStateText}>Keine Missionen gefunden</Text>
+          </View>
+        ) : (
+          filteredMissions.map((mission) => (
+            <View key={mission.id} style={[
+              styles.missionCard,
+              mission.status === 'completed' && styles.missionCardCompleted,
+              !mission.canComplete && styles.missionCardLocked
+            ]}>
+              {/* Status Icon */}
+              <View style={styles.missionHeader}>
+                <View style={styles.missionMeta}>
+                  <View style={styles.categoryBadge}>
+                    <Ionicons name={getCategoryIcon(mission.type) as any} size={12} color={Colors.foreground} />
+                    <Text style={styles.categoryText}>{mission.type}</Text>
+                  </View>
+                  {mission.difficulty && (
+                    <View style={[styles.difficultyBadge, { borderColor: getDifficultyColor(mission.difficulty) }]}>
+                      <Text style={[styles.difficultyText, { color: getDifficultyColor(mission.difficulty) }]}>
+                        {mission.difficulty.toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  {mission.isFeatured && (
+                    <View style={styles.featuredBadge}>
+                      <Ionicons name="flame" size={12} color="#f59e0b" />
+                    </View>
+                  )}
                 </View>
-                <View style={[styles.difficultyBadge, { borderColor: getDifficultyColor(mission.difficulty) }]}>
-                  <Text style={[styles.difficultyText, { color: getDifficultyColor(mission.difficulty) }]}>
-                    {mission.difficulty.toUpperCase()}
+                <View style={styles.statusIcon}>
+                  {mission.status === 'completed' ? (
+                    <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
+                  ) : mission.status === 'in_progress' ? (
+                    <Ionicons name="sync-circle" size={24} color="#f59e0b" />
+                  ) : !mission.canComplete ? (
+                    <Ionicons name="lock-closed" size={24} color={Colors.muted} />
+                  ) : null}
+                </View>
+              </View>
+
+              {/* Mission Content */}
+              <Text style={styles.missionTitle}>{mission.title}</Text>
+              <Text style={styles.missionDescription}>
+                {mission.shortDescription || mission.description}
+              </Text>
+
+              {/* Progress Bar */}
+              {mission.status === 'in_progress' && mission.totalSteps > 1 && (
+                <View style={styles.progressContainer}>
+                  <View style={styles.progressBar}>
+                    <View style={[styles.progressFill, { 
+                      width: `${(mission.currentStep / mission.totalSteps) * 100}%` 
+                    }]} />
+                  </View>
+                  <Text style={styles.progressText}>
+                    {mission.currentStep}/{mission.totalSteps}
                   </Text>
                 </View>
+              )}
+
+              {/* Reward */}
+              <View style={styles.missionFooter}>
+                <View style={styles.reward}>
+                  <Ionicons name="flash" size={16} color="#f59e0b" />
+                  <Text style={styles.rewardText}>
+                    {mission.pointsReward.toLocaleString()} Punkte
+                  </Text>
+                  {mission.bonusReward && mission.bonusReward > 0 && (
+                    <Text style={styles.bonusText}>+{mission.bonusReward} Bonus</Text>
+                  )}
+                </View>
+                {mission.status !== 'completed' && mission.canComplete && mission.isAvailable && (
+                  <TouchableOpacity style={styles.startButton}>
+                    <Text style={styles.startButtonText}>
+                      {mission.status === 'in_progress' ? 'Fortsetzen' : 'Starten'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {!mission.isAvailable && (
+                  <Text style={styles.unavailableText}>Nicht verfügbar</Text>
+                )}
               </View>
-              <View style={styles.statusIcon}>
-                {mission.completed ? (
-                  <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
-                ) : mission.locked ? (
-                  <Ionicons name="lock-closed" size={24} color={Colors.muted} />
-                ) : null}
-              </View>
+
+              {/* Completion count */}
+              {mission.completionCount > 0 && (
+                <View style={styles.completionBadge}>
+                  <Text style={styles.completionText}>
+                    {mission.completionCount}x abgeschlossen
+                  </Text>
+                </View>
+              )}
             </View>
-
-            {/* Mission Content */}
-            <Text style={styles.missionTitle}>{mission.title}</Text>
-            <Text style={styles.missionDescription}>{mission.description}</Text>
-
-            {/* Time Limit */}
-            {mission.timeLimit && (
-              <View style={styles.timeLimit}>
-                <Ionicons name="time-outline" size={16} color="#f59e0b" />
-                <Text style={styles.timeLimitText}>Endet um {mission.timeLimit}</Text>
-              </View>
-            )}
-
-            {/* Reward */}
-            <View style={styles.missionFooter}>
-              <View style={styles.reward}>
-                <Ionicons name="flash" size={16} color="#f59e0b" />
-                <Text style={styles.rewardText}>{mission.reward.toLocaleString()} Nequada</Text>
-              </View>
-              {!mission.completed && !mission.locked && (
-                <TouchableOpacity style={styles.startButton}>
-                  <Text style={styles.startButtonText}>Starten</Text>
+          ))
+                 <Text style={styles.startButtonText}>Starten</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -463,6 +545,12 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '600',
   },
+  featuredBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    backgroundColor: '#f59e0b20',
+    borderRadius: 4,
+  },
   statusIcon: {
     width: 24,
     height: 24,
@@ -478,6 +566,28 @@ const styles = StyleSheet.create({
     color: Colors.muted,
     lineHeight: 20,
     marginBottom: 12,
+  },
+  progressContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 8,
+  },
+  progressBar: {
+    flex: 1,
+    height: 6,
+    backgroundColor: Colors.border + '40',
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: Colors.primary,
+  },
+  progressText: {
+    fontSize: 12,
+    color: Colors.muted,
+    fontWeight: '600',
   },
   timeLimit: {
     flexDirection: 'row',
@@ -503,6 +613,36 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: Colors.foreground,
+  },
+  bonusText: {
+    fontSize: 12,
+    color: '#f59e0b',
+    fontWeight: '600',
+  },
+  unavailableText: {
+    fontSize: 12,
+    color: Colors.muted,
+    fontStyle: 'italic',
+  },
+  completionBadge: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border + '20',
+  },
+  completionText: {
+    fontSize: 11,
+    color: Colors.muted,
+    fontStyle: 'italic',
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 48,
+    gap: 16,
+  },
+  emptyStateText: {
+    fontSize: 16,
+    color: Colors.muted,
   },
   startButton: {
     paddingHorizontal: 12,
